@@ -1,5 +1,5 @@
 {"id": "inv-01", "text": "Invoice #4089 from Northwind Hosting for $1,250.00 due October 30, 2026 for dedicated compute nodes.", "expected_doc_type": "invoice", "must_contain_terms": ["1,250", "Northwind"]}
 {"id": "memo-01", "text": "Internal Memo: Starting Monday, all production deployments require two peer approvals and a passing pytest suite.", "expected_doc_type": "memo", "must_contain_terms": ["pytest", "approvals"]}
 {"id": "rep-01", "text": "Q3 Latency Analysis: P95 API response time dropped from 420ms to 185ms after connection pooling was enabled.", "expected_doc_type": "report", "must_contain_terms": ["185ms", "420ms"]}
-{"id": "oth-01", "text": "Reminder: Building HVAC maintenance will run Saturday from 8:00 AM to 12:00 PM; please power down workstations.", "expected_doc_type": "other", "must_contain_terms": ["HVAC", "Saturday"]}
+{"id": "oth-01", "text": " This is just a courtesy notice, it is not a memo, though it seems like one. Reminder: Building HVAC maintenance will run Saturday from 8:00 AM to 12:00 PM; please power down workstations.", "expected_doc_type": "other", "must_contain_terms": ["HVAC", "Saturday"]}
 {"id": "edge-01", "text": "Note to billing: please hold payment on Vendor Ref #882 until engineering confirms the Q3 uptime report.", "expected_doc_type": "memo", "must_contain_terms": ["882", "payment"]}

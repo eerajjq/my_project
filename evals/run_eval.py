@@ -18,13 +18,17 @@ def load_cases(path: Path = EVAL_FILE) -> list[dict]:
     return cases
 
 
-def run_eval(model: str = DEFAULT_MODEL) -> None:
-    cases = load_cases()
+def run_eval(
+    cases: list[dict] | None = None,
+    *,
+    model: str = DEFAULT_MODEL,
+) -> None:
+    eval_cases = load_cases() if cases is None else cases
     passed = 0
 
-    print(f"Running {len(cases)} eval cases on model='{model}'...\n")
+    print(f"Running {len(eval_cases)} eval cases on model='{model}'...\n")
 
-    for case in cases:
+    for case in eval_cases:
         case_id = case["id"]
         try:
             doc = extract_document(case["text"], model=model)
@@ -47,7 +51,7 @@ def run_eval(model: str = DEFAULT_MODEL) -> None:
         except Exception as exc:
             print(f"[ERROR] {case_id}: {type(exc).__name__}: {exc}")
 
-    print(f"\nScore: {passed}/{len(cases)} ({passed / len(cases):.0%})")
+    print(f"\nScore: {passed}/{len(eval_cases)} ({passed / len(eval_cases):.0%})")
 
 
 if __name__ == "__main__":
