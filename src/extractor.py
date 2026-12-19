@@ -1,4 +1,5 @@
 from __future__ import annotations
+from dataclasses import dataclass
 
 import os
 from pathlib import Path
@@ -8,11 +9,79 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
+from src.pdfhelper import extract_text_from_pdf
+
 # Resolve .env relative to my_project root regardless of current working directory
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 DEFAULT_MODEL = "gpt-4o-mini"
+
+@dataclass
+class PdfClassificationResult:
+    file_name: str
+    path: Path
+    document: ExtractedDocument | None = None
+    error: str | None = None
+
+def classify_pdf_dir(
+    pdf_dir: str | Path,
+    *,
+    recursive: bool = False,
+    max_pages: int | None = None,
+    model: str = DEFAULT_MODEL,
+    client: OpenAI | None = None,
+    fail_fast: bool = False,
+) -> list[PdfClassificationResult]:
+    directory = Path(pdf_dir)
+    if not directory.is_dir():
+        raise NotADirectoryError(f"PDF directory not found: {directory}")
+
+    pattern = "**/*.pdf" if recursive else "*.pdf"
+    pdf_files = sorted(
+        p for p in directory.glob(pattern) if p.is_file() and p.suffix.lower() == ".pdf"
+    )
+
+    active_client = client or build_client()
+    results: list[PdfClassificationResult] = []
+
+    for pdf_path in pdf_files:
+        try:
+            doc = extract_document_from_pdf(
+                pdf_path,
+                max_pages=max_pages,
+                model=model,
+                client=active_client,
+            )
+            results.append(
+                PdfClassificationResult(
+                    file_name=pdf_path.name,
+                    path=pdf_path,
+                    document=doc,
+                )
+            )
+        except Exception as exc:
+            if fail_fast:
+                raise
+            results.append(
+                PdfClassificationResult(
+                    file_name=pdf_path.name,
+                    path=pdf_path,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            )
+
+    return results
+
+def extract_document_from_pdf(
+    pdf_path: str | Path,
+    *,
+    max_pages: int | None = None,
+    model: str = DEFAULT_MODEL,
+    client: OpenAI | None = None,
+) -> ExtractedDocument:
+    text = extract_text_from_pdf(pdf_path, max_pages=max_pages)
+    return extract_document(text, model=model, client=client)
 
 class ExtractedDocument(BaseModel):
     title: str = Field(..., min_length=1, description="Concise title of the document")
@@ -35,7 +104,7 @@ def build_client(api_key: str | None = None) -> OpenAI:
     resolved_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not resolved_key:
         raise RuntimeError(
-            "OpenAI_API_KEY is not set. Add it to .env in the project root or pass api_key."
+            "OPENAI_API_KEY is not set. Add it to .env in the project root or pass api_key."
         )    
     return OpenAI(api_key=resolved_key)
 
