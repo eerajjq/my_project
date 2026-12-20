@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 
 from src.extractor import (
     DEFAULT_MODEL,
     classify_pdf_dir,
-    extract_document,
     extract_document_from_pdf,
+    extract_document_with_telemetry,
 )
 from src.pdfhelper import extract_text_from_pdf
 
 EVAL_FILE = Path(__file__).resolve().parent / "week-01-cases.jsonl"
+DEFAULT_RESULTS_FILE = Path(__file__).resolve().parent / "results" / "week-01-baseline.jsonl"
 
 
 def load_cases(path: Path = EVAL_FILE) -> list[dict]:
@@ -25,6 +27,12 @@ def load_cases(path: Path = EVAL_FILE) -> list[dict]:
     return cases
 
 
+def _append_jsonl(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+
+
 def _print_pdf_doc(label: str, doc) -> None:
     print(f"PDF: {label}")
     print(f"Title: {doc.title}")
@@ -33,41 +41,90 @@ def _print_pdf_doc(label: str, doc) -> None:
     print(f"Key Points: {doc.key_points}")
 
 
-def run_eval_cases(eval_cases: list[dict], *, model: str = DEFAULT_MODEL) -> None:
-    passed = 0
+def run_eval_cases(
+    eval_cases: list[dict],
+    *,
+    model: str = DEFAULT_MODEL,
+    out_file: Path | None = None,
+) -> None:
     total = len(eval_cases)
+    schema_ok_count = 0
+    type_ok_count = 0
+    terms_ok_count = 0
+    error_count = 0
+    run_id = datetime.now(timezone.utc).isoformat()
+
     print(f"Running {total} eval cases on model='{model}'...\n")
 
     for case in eval_cases:
         case_id = case["id"]
+        expected_type = case["expected_doc_type"]
+        must_contain = case.get("must_contain_terms", [])
+        record: dict = {
+            "run_id": run_id,
+            "case_id": case_id,
+            "model": model,
+            "expected_doc_type": expected_type,
+            "actual_doc_type": None,
+            "confidence": None,
+            "schema_ok": False,
+            "type_ok": False,
+            "terms_ok": False,
+            "missing_terms": list(must_contain),
+            "input_tokens": None,
+            "output_tokens": None,
+            "latency_ms": None,
+            "error": None,
+        }
+
         try:
-            doc = extract_document(case["text"], model=model)
-            type_ok = doc.doc_type == case["expected_doc_type"]
+            outcome = extract_document_with_telemetry(case["text"], model=model)
+            doc = outcome.document
+            tel = outcome.telemetry
+
+            record["schema_ok"] = True
+            schema_ok_count += 1
+
+            record["actual_doc_type"] = doc.doc_type
+            record["confidence"] = doc.confidence
+            record["input_tokens"] = tel.input_tokens
+            record["output_tokens"] = tel.output_tokens
+            record["latency_ms"] = tel.latency_ms
+
+            type_ok = doc.doc_type == expected_type
+            record["type_ok"] = type_ok
+            if type_ok:
+                type_ok_count += 1
 
             combined_text = (doc.summary + " " + " ".join(doc.key_points)).lower()
-            missing_terms = [
-                term
-                for term in case["must_contain_terms"]
-                if term.lower() not in combined_text
-            ]
+            missing_terms = [t for t in must_contain if t.lower() not in combined_text]
             terms_ok = len(missing_terms) == 0
+            record["terms_ok"] = terms_ok
+            record["missing_terms"] = missing_terms
+            if terms_ok:
+                terms_ok_count += 1
 
-            if type_ok and terms_ok:
-                passed += 1
-                print(
-                    f"[PASS] {case_id}: doc_type={doc.doc_type} "
-                    f"(conf={doc.confidence:.2f})"
-                )
-            else:
-                print(
-                    f"[FAIL] {case_id}: expected={case['expected_doc_type']}, "
-                    f"got={doc.doc_type}, missing_terms={missing_terms}"
-                )
+            status = "PASS" if (type_ok and terms_ok) else "FAIL"
+            print(
+                f"[{status}] {case_id}: expected={expected_type}, got={doc.doc_type} "
+                f"(conf={doc.confidence:.2f}, {tel.latency_ms:.0f}ms, missing={missing_terms})"
+            )
         except Exception as exc:
-            print(f"[ERROR] {case_id}: {type(exc).__name__}: {exc}")
+            error_count += 1
+            record["error"] = f"{type(exc).__name__}: {exc}"
+            print(f"[ERROR] {case_id}: {record['error']}")
 
-    pct = f"{passed / total:.0%}" if total else "n/a"
-    print(f"\nScore: {passed}/{total} ({pct})")
+        if out_file is not None:
+            _append_jsonl(out_file, record)
+
+    denom = total or 1
+    print(
+        f"\nSummary ({total} cases): "
+        f"schema={schema_ok_count}/{total} ({schema_ok_count / denom:.0%}) | "
+        f"type={type_ok_count}/{total} ({type_ok_count / denom:.0%}) | "
+        f"terms={terms_ok_count}/{total} ({terms_ok_count / denom:.0%}) | "
+        f"errors={error_count}"
+    )
 
 
 def run_eval(
@@ -78,17 +135,16 @@ def run_eval(
     recursive: bool = False,
     max_pages: int | None = None,
     model: str = DEFAULT_MODEL,
+    out_file: Path | None = None,
 ) -> None:
-    # 1. Explicit in-memory cases or CLI eval file take highest precedence
     if cases is not None:
-        run_eval_cases(cases, model=model)
+        run_eval_cases(cases, model=model, out_file=out_file)
         return
 
     if eval_file is not None:
-        run_eval_cases(load_cases(eval_file), model=model)
+        run_eval_cases(load_cases(eval_file), model=model, out_file=out_file)
         return
 
-    # 2. Next, classify a single PDF file or a directory of PDFs
     if pdf_path is not None:
         target = Path(pdf_path)
         if target.is_dir():
@@ -115,14 +171,12 @@ def run_eval(
         if not target.is_file():
             raise FileNotFoundError(f"PDF file or directory not found: {target}")
 
-        # Exercises extract_text_from_pdf directly before classifying
         _ = extract_text_from_pdf(target, max_pages=max_pages)
         doc = extract_document_from_pdf(target, max_pages=max_pages, model=model)
         _print_pdf_doc(target.name, doc)
         return
 
-    # 3. Default fallback: standard JSONL eval dataset
-    run_eval_cases(load_cases(EVAL_FILE), model=model)
+    run_eval_cases(load_cases(EVAL_FILE), model=model, out_file=out_file)
 
 
 def main() -> None:
@@ -158,6 +212,12 @@ def main() -> None:
         default=DEFAULT_MODEL,
         help="OpenAI model name",
     )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional JSONL path to append per-case metrics and telemetry",
+    )
     args = parser.parse_args()
 
     run_eval(
@@ -166,6 +226,7 @@ def main() -> None:
         recursive=args.recursive,
         max_pages=args.max_pages,
         model=args.model,
+        out_file=args.out,
     )
 
 
