@@ -12,7 +12,7 @@ my_project/
 ├── requirements.txt               # Python dependencies
 ├── README.md                      # Setup instructions and CLI commands
 ├── data/
-│   └── pdfs/                      # Local/scratch PDFs (gitignored)
+│   └── pdfs/                      # Local/scratch PDFs (can be gitignored if needed)
 ├── docs/
 │   └── week-01.md                 # Architecture, baseline results & lessons learned
 ├── evals/
