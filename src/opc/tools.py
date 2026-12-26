@@ -40,29 +40,27 @@ class HotelCostReport(BaseModel):
         return len(self.city_subtotals) > 1
 
 def lookup_hotels(city: str, max_rate: float) -> list:
-    """Calculate hotel costs for selected hotel stays.
+    """Look up hotels in a single city at or below a maximum nightly rate.
 
-    Use this tool when hotel names, cities, nightly rates
-    and number of nights are known.
-
-    Never invent missing rates or number of nights.
-    Multiple hotels in the same city are treated as
-    competing options, not consecutive stays.
+    Intended for deterministic hotel inventory lookups where pricing must come
+    from authoritative records rather than estimates. Filters ``inventory.HOTELS``
+    using a case-insensitive exact match on ``city`` and an inclusive cap on
+    ``nightly_rate``.
 
     Args:
-        selected_hotels: List of HotelStay objects, each
-            containing hotel_name, city, nightly_rate
-            in USD, and nights.
+        city: Target city name to match (single city per call; pass one call
+            per city if comparing multiple destinations).
+        max_rate: Maximum acceptable nightly rate in the inventory's currency.
+            Hotels with ``nightly_rate <= max_rate`` are included.
 
     Returns:
-        A JSON string containing:
-            - per_hotel_totals: Cost of each hotel stay.
-            - city_subtotals: Aggregated costs by city.
-            - itinerary_grand_total: Combined itinerary cost,
-            or null when competing hotel options exist.
-            - same_city_collision: Whether multiple hotels
-            exist for the same city.
-            - notes: Pricing warnings and clarifications.
+        A list of matching hotel dictionaries from ``inventory.HOTELS``. Returns
+        an empty list if no properties match or ``inventory.HOTELS`` is empty.
+
+    Notes:
+        - Do not aggregate or average rates across competing hotels returned
+          for the same city.
+        - Does not check room availability, taxes/fees, or multi-night totals.
     """
     return[
         hotel for hotel in inventory.HOTELS
@@ -72,12 +70,29 @@ def lookup_hotels(city: str, max_rate: float) -> list:
 
 def calculate_hotel_cost(selected_hotels: list[HotelStay]) -> str:
     
-    """Calculate hotel costs using selected hotels,
-        known nightly rates and number of nights.
-
+    """Calculate hotel costs for selected hotel stays.
+    
+        Use this tool when hotel names, cities, nightly rates
+        and number of nights are known.
+    
         Never invent missing rates or number of nights.
         Multiple hotels in the same city are treated as
         competing options, not consecutive stays.
+    
+        Args:
+            selected_hotels: List of HotelStay objects, each
+                containing hotel_name, city, nightly_rate
+                in USD, and nights.
+    
+        Returns:
+            A JSON string containing:
+                - per_hotel_totals: Cost of each hotel stay.
+                - city_subtotals: Aggregated costs by city.
+                - itinerary_grand_total: Combined itinerary cost,
+                or null when competing hotel options exist.
+                - same_city_collision: Whether multiple hotels
+                exist for the same city.
+                - notes: Pricing warnings and clarifications.
         """
     per_hotel: list[HotelStayTotal] = []
     by_city_subtotal: dict[str, float] = defaultdict(float)
